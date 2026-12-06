@@ -97,6 +97,19 @@ function frame(obj) {
   camera.updateProjectionMatrix();
   controls.update();
 }
+// Vertex colours were written as sRGB bytes; glTF/three treat COLOR_0 as linear, which washes them out.
+function colorsToLinear(geom) {
+  const c = geom.attributes.color;
+  if (!c || geom.userData.linearColors) return;
+  const n = c.count, k = c.itemSize, out = new Float32Array(n * k);
+  const f = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  for (let i = 0; i < n; i++) {
+    out[i * k] = f(c.getX(i)); out[i * k + 1] = f(c.getY(i)); out[i * k + 2] = f(c.getZ(i));
+    if (k === 4) out[i * k + 3] = c.getW(i);
+  }
+  geom.setAttribute('color', new THREE.BufferAttribute(out, k));
+  geom.userData.linearColors = true;
+}
 function clearMeasure() {
   markers.forEach(m => scene.remove(m));
   markers = [];
@@ -125,6 +138,7 @@ function show(kind) {
   loader.parse(buffer, '', g => {
     current = g.scene;
     current.traverse(o => {
+      if (o.isMesh || o.isPoints) colorsToLinear(o.geometry);
       if (o.isPoints) {
         o.material.size = parseFloat($('psize').value);
         o.material.sizeAttenuation = false;
@@ -132,6 +146,8 @@ function show(kind) {
       }
       if (o.isMesh) {
         const hasColor = !!o.geometry.attributes.color;
+        // Poisson meshes ship without normals; a replaced material can't fall back to flat shading, so lighting goes black.
+        if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
         o.material = new THREE.MeshStandardMaterial({
           color: 0xffffff,
           vertexColors: hasColor,
